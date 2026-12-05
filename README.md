@@ -27,7 +27,7 @@
 
 A bilingual Arabic–English real estate platform for browsing properties and managing office operations. Built with Next.js App Router, React, TypeScript, MongoDB, and Tailwind CSS.
 
-[Live website](https://www.41real-estate.site) · [Main README](README.md) · [Deployment guide](DEPLOYMENT.md) · [WhatsApp service guide](services/openwa/README.md)
+[Live website](https://www.41real-estate.site) · [Main README](README.md) · [Deployment guide](DEPLOYMENT.md)
 
 ---
 
@@ -58,7 +58,7 @@ A bilingual Arabic–English real estate platform for browsing properties and ma
 - Offer attribution to a system user.
 - Customer request management, staff accounts, and role-based access.
 - Cloudinary image uploads and TikTok cover re-hosting.
-- Office WhatsApp text sharing, group selection for orders, QR pairing, and incoming TikTok-link lookup.
+- Office WhatsApp text sharing through the video server, group selection for orders, and incoming TikTok-link lookup.
 - Arabic/English interfaces with RTL/LTR support, responsive navigation, and sidebar layouts.
 - Server-generated metadata, public-listing sitemap, robots rules, and structured data.
 - Manual electrical readings for building-unit meters. Cost calculations use a placeholder tariff, not a verified utility rate.
@@ -78,13 +78,12 @@ lib/
   i18n/                    Arabic/English translations and language context
   seo/                     Search metadata helpers
 models/                    Mongoose models
-services/openwa/           Separate persistent WhatsApp browser service
 scripts/                   Admin bootstrap, sample data, and service startup
 tests/                     Regression tests
 public/                    Static assets and HTML design prototypes
 ```
 
-The website handles validation, sessions, database operations, and user interfaces. Cloudinary hosts uploaded images. OpenWA runs independently and forwards incoming WhatsApp messages to the website webhook.
+The website handles validation, sessions, database operations, and user interfaces. Cloudinary hosts uploaded images. WhatsApp sending goes through the separate video server (WAHA), which also forwards incoming WhatsApp messages to the website webhook.
 
 ## Local setup
 
@@ -125,20 +124,21 @@ Run the website:
 npm run dev
 ```
 
-For WhatsApp, run these commands in a separate terminal:
+WhatsApp sending goes through the video server: sign in as admin, open `/dashboard/video-upload`, and save the video server URL and API key there. Pair the office WhatsApp account on the video server's own WhatsApp setup page (`/v1/front-end/whatsapp` on the video server). There is no local WhatsApp service to run — delete the old `services/openwa/` folder if it is still on your machine, and remove `OPENWA_API_URL` / `OPENWA_API_KEY` from `.env.local`.
 
-```bash
-npm run openwa:setup
-npm run openwa
-```
-
-Setup generates missing `OPENWA_API_URL` and `OPENWA_API_KEY` settings in `.env.local`. Sign in as admin at `/dashboard/whatsapp` and pair the office account. `npm run openwa:start` is an alias; `npm run dev` starts only the website.
-
-Optional WhatsApp settings:
+Incoming WhatsApp messages (TikTok-link lookup replies) arrive at `/api/webhooks/whatsapp` from the WAHA container. Set the same secret on both sides:
 
 ```dotenv
-WHATSAPP_WEBHOOK_URL=http://127.0.0.1:3000/api/webhooks/whatsapp
+# Next.js .env.local — the webhook rejects everything when this is unset.
+WHATSAPP_WEBHOOK_SECRET=REPLACE_WITH_A_RANDOM_SECRET
 WHATSAPP_REPLY_LOCALE=ar
+```
+
+```dotenv
+# WAHA container env
+WHATSAPP_HOOK_URL=https://your-public-domain.example/api/webhooks/whatsapp?key=REPLACE_WITH_A_RANDOM_SECRET
+WHATSAPP_HOOK_EVENTS=message
+WHATSAPP_HOOK_HMAC_KEY=REPLACE_WITH_A_RANDOM_SECRET
 ```
 
 Use `en` for English automatic replies. Saved titles and descriptions are not automatically translated.
@@ -173,7 +173,6 @@ Staff pages:
 - `/dashboard/:id/edit` — edit a listing.
 - `/dashboard/orders`, `/dashboard/orders/new`, `/dashboard/orders/:id/edit` — customer requests.
 - `/dashboard/users` — account management.
-- `/dashboard/whatsapp` — connection status and QR pairing.
 - `/dashboard/electrical` — manual meter readings.
 
 ## Authentication and permissions
@@ -186,7 +185,7 @@ Endpoint access labels used below:
 - **Listings:** `admin`, `real_estate_officer`, or `project_manager`. Project managers are restricted to buildings on property create/update/share operations.
 - **Orders:** `admin` or `sales_officer`.
 - **Admin:** `admin` only.
-- **Webhook key:** `X-API-Key` matching the configured `OPENWA_API_KEY`.
+- **Webhook:** HMAC-SHA512 of the raw body in the `X-Webhook-Hmac` header, or `?key=` equal to `WHATSAPP_WEBHOOK_SECRET`. Requests without a secret configured are rejected with 401.
 
 Protected browser requests use the NextAuth session cookie, not a custom bearer token. Authorization is enforced by API handlers. Public API responses and server-rendered property payloads omit owner/tenant information, meter numbers, suitability, and offer attribution. Staff serialization explicitly includes these fields. Session reads revalidate account activation and current roles against MongoDB; sign-in is limited to 10 attempts per normalized identifier per 10-minute window.
 
@@ -215,7 +214,7 @@ All paths below are relative to the website origin. JSON writes use `Content-Typ
 - **`GET /api/properties/:id` — Public.** Read a property; private listings require a session.
 - **`PUT /api/properties/:id` — Listings.** Save a complete validated listing payload; this is not a general partial PATCH endpoint.
 - **`DELETE /api/properties/:id` — Admin.** Delete a property.
-- **`POST /api/properties/:id/whatsapp` — Listings.** Send a public property as a text message. Body: `{ "phone": "+966500000000", "locale": "en" }`. Requires a same-origin `Origin` header and configured OpenWA/public site URL. Private listings cannot be shared through this endpoint.
+- **`POST /api/properties/:id/whatsapp` — Listings.** Send a public property as a text message through the video server. Body: `{ "phone": "+966500000000", "locale": "en" }`. Requires a same-origin `Origin` header and a configured video server/public site URL. Private listings cannot be shared through this endpoint.
 
 Property input supports `title`, `category`, `listingType`, `description`, optional `price`, `rentalPeriod`, `status`, `visibility`, `propertyType`, `broughtByUserId`, `owner`, `location`, `details`, `tenant`, `units`, `images`, and `tiktokUrl`. See [the property schema](lib/validations/property.ts) for nested fields and limits.
 
@@ -245,11 +244,21 @@ Order fields: `customerName`, `customerPhone`, `requestedCategory`, optional `re
 - **`GET /api/tiktok/oembed?url=...` — Listings.** Fetch TikTok cover metadata and re-host the cover on Cloudinary. Requires Cloudinary.
 - **`GET /api/maps/resolve?url=...` — Public.** Resolve a supported Google Maps URL into `{ "embedUrl": "..." }`. Invalid URLs return 400; unresolved locations return 422.
 
-### WhatsApp connection and webhook
+### Property videos (video server)
 
-- **`GET /api/whatsapp/connection` — Admin.** Returns `{ status, qr }`, where `qr` is a data URL or null. Covers setup, offline, waiting, pairing, connected, and service issue states. A 200 response alone does not mean the account is connected.
-- **`GET /api/whatsapp/groups` — Orders.** Returns available groups in `{ data }`; service failures return 502, missing setup returns 503.
-- **`POST /api/webhooks/whatsapp` — Webhook key.** Receives `{ messageId, from, text, fromMe }`. Processes incoming private messages containing TikTok links, looks up public properties, and replies with property details. Own messages, group messages, invalid senders, and messages without TikTok links are ignored. Message IDs prevent duplicate sends. Unknown links receive no reply.
+- Videos are stored on the video server, not in this app: the listing form uploads in chunks and saves only a signed reference (`localVideo`) on the listing.
+- The listing form offers two ways to attach a video: upload a new file, or pick one already on the video server ("Choose from library"). The library lists finished uploads from the video server's catalogue (searchable), falling back to its on-disk scan when the catalogue is unavailable, and shows a thumbnail, filename, size, duration and date for each video. Picking one saves the same signed reference as an upload.
+- Detaching a video, replacing it, or deleting its listing also deletes the file from the video server — but only when no other listing still uses the same video. A video attached to several listings stays on the server until the last listing lets go of it; if the check itself fails, the file is kept rather than risk breaking the other listings.
+- **`POST /api/properties/:id/whatsapp` with `includeVideo: true` — Listings.** Sends the listing's video through the video server's WhatsApp queue as a file, with a caption built from the title, price, description and listing link (cut to WhatsApp's 1024-character caption limit). Oversized videos are resized by the video server; only videos over the server's own limit are refused. The response includes `whatsapp`: when it is not `connected`, the video is queued and sends once WhatsApp reconnects.
+- Text-only sends from the same endpoint also go through the video server (`POST /whatsapp/send-text`), sent at once from its connected WhatsApp account.
+- **Video in the quick view.** The quick-view dialog shows the listing's video (same stream as the property page) with Change and Delete buttons, or an Add video button when there is none. All three open the quick-edit dialog for the video, which reuses the listing form's upload-or-pick-from-library control; saving goes through the targeted `PATCH /api/properties/:id` quick edit, with the same shared-video rule as a full save.
+- **Send to WhatsApp from the quick view.** The quick view's footer has a "Send from office WhatsApp" button (staff roles, project managers only for builds, public listings only — the same rule as the property page) that opens the same send form as the property page: recipient number, message language, attach-video toggle, and caption preview. The listing card's actions are icon-only: view details (eye), quick view (magnifier), and, for staff, a green WhatsApp button that opens the quick view with the send form already open. The send form's phone field starts with the +966 country code; typing a local number (05… or 5…) is rewritten to the international form before sending.
+- **Bulk WhatsApp send.** The listings table's selection bar has a "Send selected via WhatsApp" panel: enter the recipient number and language, choose whether to attach videos where available, and each selected listing is sent one after another through the existing per-listing send, in the order it was ticked. If a listing's video cannot be sent, that listing is retried once as text-only and reported as "Sent without video"; any other failure is reported per listing and never stops the rest. The selection survives page and category-filter changes, so apartments, lands and builds can go in one send; "Select all" and "Invert" still apply to the current page only, and "Clear selection" empties everything.
+
+### WhatsApp groups and webhook
+
+- **`GET /api/whatsapp/groups` — Orders.** Proxies the video server's group list and returns it in `{ data }`; service failures return 502, missing video-server setup returns 503 (`videoServerSetup`).
+- **`POST /api/webhooks/whatsapp` — Webhook (HMAC or `?key=`).** Receives WAHA events `{ event, session, payload: { id, from, to, fromMe, body, participant } }`. Processes `message` events from private chats containing TikTok links, looks up public properties, and replies with property details through the video server. Own messages, group messages, invalid senders, non-message events, and messages without TikTok links are ignored. Message IDs prevent duplicate sends. Unknown links receive no reply.
 
 WhatsApp sharing uses free-mode text messages with links, without images or paid interactive buttons. An unconfirmed send must be checked in the office account before retrying to avoid duplicate messages.
 
@@ -302,14 +311,19 @@ Example order body for `POST /api/orders`:
 }
 ```
 
-Example incoming webhook payload (server-to-server, authenticated with `X-API-Key`):
+Example incoming webhook payload (WAHA event, authenticated with HMAC-SHA512 or `?key=`):
 
 ```json
 {
-  "messageId": "unique-provider-message-id",
-  "from": "966500000000@c.us",
-  "text": "https://www.tiktok.com/@example/video/1234567890123456789",
-  "fromMe": false
+  "event": "message",
+  "session": "default",
+  "payload": {
+    "id": "unique-provider-message-id",
+    "from": "966500000000@c.us",
+    "to": "966501111111@c.us",
+    "fromMe": false,
+    "body": "https://www.tiktok.com/@example/video/1234567890123456789"
+  }
 }
 ```
 
@@ -332,9 +346,9 @@ The implementation is the source of truth: [API handlers](app/api), [validation 
 
 Deploy the Next.js website to Vercel or another compatible Node.js host. Configure MongoDB, authentication, Cloudinary, and the public `SITE_URL` in the deployment environment.
 
-Run OpenWA on a separate persistent browser host. Configure `OPENWA_API_URL` and the matching `OPENWA_API_KEY` on the website, and point `WHATSAPP_WEBHOOK_URL` on the service to the deployed website webhook. Protect remote service endpoints with authenticated HTTPS; pairing data and WhatsApp sessions must remain private.
+Run the video server (with its WAHA container) on a separate persistent host. Configure its URL and API key in the website's video upload settings (`/dashboard/video-upload`), and point `WHATSAPP_HOOK_URL` on the WAHA container to the deployed website webhook. Protect remote service endpoints with authenticated HTTPS; pairing data and WhatsApp sessions must remain private.
 
-See [deployment instructions](DEPLOYMENT.md) and [OpenWA service documentation](services/openwa/README.md) for operational details. OpenWA is unofficial WhatsApp automation, and availability depends on the connected account and service.
+See [deployment instructions](DEPLOYMENT.md) for operational details.
 
 
 ---
@@ -347,7 +361,7 @@ See [deployment instructions](DEPLOYMENT.md) and [OpenWA service documentation](
 
 ### Runtime and framework
 
-The app uses Next.js 16.4.3 and React 19. The project pins Node.js 22.23.4 in `.nvmrc`, which also satisfies the WhatsApp service runtime requirement. Install/select that version with your Node version manager, then run `npm install` and `npm run dev` without `sudo`. Run `npm run lint` for ESLint and `npm run build` for the production build. Dashboard authentication is handled by `proxy.ts`.
+The app uses Next.js 16.4.3 and React 19 and requires Node.js 22 LTS or newer. Install/select that version with your Node version manager, then run `npm install` and `npm run dev` without `sudo`. Run `npm run lint` for ESLint and `npm run build` for the production build. Dashboard authentication is handled by `proxy.ts`.
 
 ### Install on a phone or computer
 
@@ -373,4 +387,4 @@ In apartment, building and land forms, enable **I have owner information**, then
 
 ### Windows Server
 
-Run `./init-windows.ps1` in PowerShell to install/configure **Real Estate**, **WhatsApp**, or **Both**. Then run `./start-windows.ps1` to choose what starts, or pass `-Component Web`, `-Component WhatsApp`, or `-Component Both`. For both components, use Node **22.22.2 or newer within 22.x**, as required by the pinned OpenWA service. See [Windows Server setup, configuration and startup](docs/WINDOWS_SERVER.md).
+Run `./init-windows.ps1` in PowerShell to install/configure the **Real Estate** website, then run `./start-windows.ps1` to start it (or pass `-WebPort 3001`). WhatsApp is handled by the video server, not by this launcher. See [Windows Server setup, configuration and startup](docs/WINDOWS_SERVER.md).

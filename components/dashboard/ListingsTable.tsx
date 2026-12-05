@@ -6,6 +6,9 @@ import { Dropdown } from "@/components/ui/Dropdown";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
 import { propertyTextMessage } from "@/lib/property-message";
+import { sendPropertiesToWhatsApp, type BulkSendResult } from "@/lib/bulk-whatsapp";
+import { mergeSelectionCache, resolveSelected, addToSelection, invertPageSelection, type SelectionDetailsCache } from "@/lib/selection-cache";
+import { DEFAULT_COUNTRY_CODE, normalizeRecipientPhone, whatsappRecipient } from "@/lib/property-share";
 import { useState, useEffect } from "react";
 import type { PropertyDTO, Visibility } from "@/types/property";
 import { CategoryBadge } from "@/components/properties/CategoryBadge";
@@ -35,9 +38,19 @@ export function ListingsTable({
   const [deleting, setDeleting] = useState(false);
 
   const [selected, setSelected] = useState<string[]>([]);
+  // Full data of every listing the user has ticked, so the selection — and
+  // the copy text and bulk send built from it — survives page and filter
+  // changes instead of dropping everything not on screen right now.
+  const [detailsCache, setDetailsCache] = useState<SelectionDetailsCache>({});
+  useEffect(() => { setDetailsCache(prev => mergeSelectionCache(prev, properties)); }, [properties]);
   const [language, setLanguage] = useState<"ar" | "en">(locale);
   const [showImages, setShowImages] = useState(true);
   const [shareImages, setShareImages] = useState(false);
+  const [bulkPhone, setBulkPhone] = useState(DEFAULT_COUNTRY_CODE);
+  const [attachVideos, setAttachVideos] = useState(true);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResults, setBulkResults] = useState<BulkSendResult[] | null>(null);
+  const [bulkNotice, setBulkNotice] = useState("");
   useEffect(() => {
     try {
       setShowImages(localStorage.getItem("dashboard-show-images") !== "false");
@@ -49,13 +62,42 @@ export function ListingsTable({
     try { localStorage.setItem(`dashboard-${kind}-images`, String(enabled)); } catch { /* Keep the current preference in memory. */ }
   }
   const shareable = properties.filter(p => p.visibility === "public");
-  const chosen = shareable.filter(p => selected.includes(p._id));
-  const allSelected = shareable.length > 0 && chosen.length === shareable.length;
+  // All ticked listings, across pages and filters — not just this page's.
+  const chosen = resolveSelected(selected, detailsCache, properties);
+  const allSelected = shareable.length > 0 && shareable.every(p => selected.includes(p._id));
   const message = publicOrigin ? chosen.map(p => {
     const images = shareImages ? p.images.filter(url => { try { return new URL(url).protocol === "https:"; } catch { return false; } }) : [];
     return propertyTextMessage(p, publicOrigin, language) + (images.length ? `\n\n📷 ${language === "ar" ? "صور العقار" : "Property photos"}:\n${images.join("\n")}` : "");
   }).join("\n\n━━━━━━━━━━━━━━━━━━━━\n\n") : "";
-  function toggle(id: string) { setSelected(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]); }
+  function toggle(id: string) { updateSelected(selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]); }
+  function updateSelected(next: string[]) {
+    setSelected(next);
+    // Results belong to the previous selection; a changed selection must not keep showing them.
+    setBulkResults(null);
+    setBulkNotice("");
+  }
+  function clearSelection() { updateSelected([]); setDetailsCache({}); }
+
+  async function handleBulkSend() {
+    if (bulkBusy || !chosen.length) return;
+    const to = normalizeRecipientPhone(bulkPhone);
+    if (!whatsappRecipient(to)) { setBulkNotice(locale === "ar" ? "أدخل رقم واتساب صحيح." : "Enter a valid WhatsApp number."); return; }
+    setBulkBusy(true); setBulkNotice(""); setBulkResults(null);
+    try {
+      setBulkResults(await sendPropertiesToWhatsApp(chosen, { phone: to, locale: language, attachVideos }, fetch));
+    } catch {
+      setBulkNotice(locale === "ar" ? "تعذر الإرسال. حاول مجددًا." : "Could not send. Try again.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+  function bulkStatusLabel(result: BulkSendResult) {
+    if (result.status === "sent") return locale === "ar" ? "تم الإرسال" : "Sent";
+    if (result.status === "sentWithoutVideo") return locale === "ar" ? "تم الإرسال بدون الفيديو" : "Sent without video";
+    const known = ["videoServerSetup", "invalidRecipient", "privateShare", "videoUnavailable", "videoTooLarge", "sendFailed"];
+    const reason = result.code && known.includes(result.code) ? t(`property.${result.code}`) : result.code;
+    return `${locale === "ar" ? "فشل الإرسال" : "Failed"}${reason ? ` — ${reason}` : ""}`;
+  }
 
   async function handleVisibilityToggle(p: PropertyDTO, visibility: Visibility) {
     const previous = p.visibility;
@@ -104,9 +146,9 @@ export function ListingsTable({
           <div><h2 className="font-semibold text-ink-800">{locale === "ar" ? "حدد العقارات للمشاركة" : "Select properties to share"}</h2><p role="status" className="mt-1 text-sm text-ink-500">{chosen.length} {locale === "ar" ? "عقار محدد" : "selected"}</p></div>
           <div className="flex flex-wrap items-center gap-2">
             <Dropdown label={locale === "ar" ? `التحديد (${chosen.length})` : `Selection (${chosen.length})`}>
-              <button type="button" disabled={!shareable.length || allSelected} className="btn-secondary" onClick={() => setSelected(shareable.map(p => p._id))}>{locale === "ar" ? "تحديد كل العقارات العامة في الصفحة" : "Select all public listings on this page"}</button>
-              <button type="button" disabled={!shareable.length} className="btn-secondary" onClick={() => setSelected(shareable.filter(p => !selected.includes(p._id)).map(p => p._id))}>{locale === "ar" ? "عكس التحديد في الصفحة" : "Invert selection on this page"}</button>
-              <button type="button" disabled={!chosen.length} className="btn-secondary" onClick={() => setSelected([])}>{locale === "ar" ? "إلغاء التحديد" : "Clear selection"}</button>
+              <button type="button" disabled={!shareable.length || allSelected} className="btn-secondary" onClick={() => updateSelected(addToSelection(selected, shareable.map(p => p._id)))}>{locale === "ar" ? "تحديد كل العقارات العامة في الصفحة" : "Select all public listings on this page"}</button>
+              <button type="button" disabled={!shareable.length} className="btn-secondary" onClick={() => updateSelected(invertPageSelection(selected, shareable.map(p => p._id)))}>{locale === "ar" ? "عكس التحديد في الصفحة" : "Invert selection on this page"}</button>
+              <button type="button" disabled={!chosen.length} className="btn-secondary" onClick={() => clearSelection()}>{locale === "ar" ? "إلغاء التحديد" : "Clear selection"}</button>
             </Dropdown>
             <Dropdown label={locale === "ar" ? "المشاركة والنسخ" : "Share & copy"}>
               <label className="text-xs font-semibold">{locale === "ar" ? "لغة الرسالة" : "Message language"}<SelectDropdown value={language} onChange={e => setLanguage(e.target.value as "ar" | "en")} className="input-field mt-2"><option value="ar">العربية</option><option value="en">English</option></SelectDropdown></label>
@@ -120,10 +162,28 @@ export function ListingsTable({
             </Dropdown>
           </div>
         </div>
-        <p className="mt-3 text-xs text-ink-500">{locale === "ar" ? "حدد من العقارات المعروضة. العقارات الخاصة غير قابلة للمشاركة. اختر المستلم أو المجموعة داخل واتساب." : "Select from the displayed listings. Private properties cannot be shared. Choose the recipient or group in WhatsApp."}</p>
+        <p className="mt-3 text-xs text-ink-500">{locale === "ar" ? "حدد من العقارات المعروضة. يبقى تحديدك عند تغيير الصفحة أو عوامل التصفية، فيمكنك خلط الشقق والأراضي والمباني في إرسال واحد. العقارات الخاصة غير قابلة للمشاركة. اختر المستلم أو المجموعة داخل واتساب." : "Select from the displayed listings. Your selection stays when you change page or filters, so apartments, lands and builds can go in one send. Private properties cannot be shared. Choose the recipient or group in WhatsApp."}</p>
         {!publicOrigin && <p role="alert" className="mt-2 text-sm text-red-700">{locale === "ar" ? "اضبط SITE_URL بعنوان الموقع العام لتفعيل المشاركة." : "Configure SITE_URL with the public website URL to enable sharing."}</p>}
         {message && <details className="mt-3 text-sm"><summary className="cursor-pointer font-medium">{locale === "ar" ? "معاينة الرسالة" : "Preview message"}</summary><pre dir={language === "ar" ? "rtl" : "ltr"} className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-stone-50 p-4 font-sans text-sm">{message}</pre></details>}
         {message.length > 8000 && <p role="status" className="mt-2 text-xs text-ink-500">{locale === "ar" ? "الرسالة طويلة. إذا لم تفتح في واتساب، استخدم النسخ والصقها أو حدد عقارات أقل." : "This is a long message. If WhatsApp cannot open it, copy and paste it or select fewer listings."}</p>}
+        {chosen.length > 0 && <div className="mt-3 rounded-xl border border-ink-100 bg-stone-50 p-4">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-800"><Icon name="whatsapp" className="h-4 w-4 text-moss-600" />{locale === "ar" ? "إرسال المحدد عبر واتساب" : "Send selected via WhatsApp"}</h3>
+          <p className="mt-1 text-xs text-ink-500">{locale === "ar" ? "يُرسل كل عقار على حدة، بالترتيب، مع الفيديو إن وُجد. إذا تعذّر إرسال فيديو عقار، يُرسل العقار نصًا ويُعلَّم بذلك." : "Each listing is sent one after another, in order, with its video when it has one. If a listing's video cannot be sent, that listing still goes out as text and is flagged."}</p>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="block text-sm">{locale === "ar" ? "رقم واتساب" : "WhatsApp number"}
+              <input type="tel" dir="ltr" className="input-field mt-1" placeholder="+9665XXXXXXXX" maxLength={25} value={bulkPhone} disabled={bulkBusy} onChange={e => { setBulkPhone(e.target.value); setBulkNotice(""); }} />
+            </label>
+            <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={attachVideos} disabled={bulkBusy} onChange={e => setAttachVideos(e.target.checked)} className="h-4 w-4 accent-moss-600" />{locale === "ar" ? "إرفاق الفيديو حيث يتوفر" : "Attach videos where available"}</label>
+            <button type="button" className="btn-primary" disabled={bulkBusy || !chosen.length} onClick={() => void handleBulkSend()}>{bulkBusy ? (locale === "ar" ? "جارٍ الإرسال…" : "Sending…") : (locale === "ar" ? `إرسال ${chosen.length} عقار` : `Send ${chosen.length} ${chosen.length === 1 ? "listing" : "listings"}`)}</button>
+          </div>
+          {bulkNotice && <p role="alert" className="mt-3 text-sm text-red-700">{bulkNotice}</p>}
+          {bulkResults && <ul className="mt-3 space-y-1" role="status">
+            {bulkResults.map(result => {
+              const listing = chosen.find(p => p._id === result.id);
+              return <li key={result.id} className="flex items-center gap-2 text-sm"><span className="min-w-0 flex-1 truncate" dir="auto">{listing?.title ?? result.id}</span><span className={result.status === "failed" ? "shrink-0 font-semibold text-red-700" : "shrink-0 font-semibold text-moss-700"}>{bulkStatusLabel(result)}</span></li>;
+            })}
+          </ul>}
+        </div>}
       </section>
       <div className="overflow-x-auto rounded-lg border border-ink-100 bg-white shadow-card">
         <table className="w-full min-w-[820px] text-start text-sm">

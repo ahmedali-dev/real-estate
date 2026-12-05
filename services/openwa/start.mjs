@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 process.chdir(path.dirname(fileURLToPath(import.meta.url)));
+const { patchWhatsAppBrowserClickthrough } = await import('./patch-browser-clickthrough.mjs');
+await patchWhatsAppBrowserClickthrough();
 if (!process.env.OPENWA_API_KEY || process.env.OPENWA_API_KEY.length < 24) throw Error('Set OPENWA_API_KEY to a random secret of at least 24 characters.');
 const port = Number(process.env.PORT || 8080);
 if (!Number.isInteger(port) || port < 1024 || port > 65534) throw Error('PORT must be between 1024 and 65534.');

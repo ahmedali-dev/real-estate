@@ -8,8 +8,39 @@ import { Property } from "@/models/Property";
 import { serializeProperty } from "@/lib/mongodb/serialize";
 import { propertyUpdateSchema, flattenZodErrors } from "@/lib/validations/property";
 import { requireListingsAccess, requireAdmin, isBuildOnlyRole } from "@/lib/auth/requireSession";
+import { resolvedVideoUploadConfig } from "@/lib/video-upload-settings";
+import { completedVideoReference, referencesUploadId } from "@/lib/local-video";
+import { deleteVideoFromServer } from "@/lib/video-delivery";
 
 export const dynamic = "force-dynamic";
+
+// Detaching, replacing or deleting a listing must also remove its video from the video
+// server, or the file would stay there forever. Best-effort: a video-server outage
+// must never fail the listing save or delete.
+async function deleteDetachedVideo(requestUrl: string, uploadId: string) {
+  try {
+    const config = await resolvedVideoUploadConfig(requestUrl);
+    if (!config) return;
+    const deleted = await deleteVideoFromServer(config, uploadId);
+    if (!deleted) console.error(`Video server did not delete video ${uploadId}.`);
+  } catch (err) {
+    console.error(`Failed to delete video ${uploadId} from the video server:`, err);
+  }
+}
+
+// A video attached to several listings must stay on the video server until the
+// last listing lets go of it. On a lookup failure, keep the file: an orphaned
+// file wastes storage, but deleting a shared video breaks other listings.
+async function deleteDetachedVideoUnlessShared(requestUrl: string, uploadId: string, excludeId: string) {
+  try {
+    const others = await Property.find({ _id: { $ne: excludeId }, localVideo: { $ne: null } }).select("localVideo").lean();
+    if (referencesUploadId(uploadId, others.map(doc => doc.localVideo))) return;
+  } catch (err) {
+    console.error(`Could not check whether video ${uploadId} is shared; keeping the file on the video server:`, err);
+    return;
+  }
+  await deleteDetachedVideo(requestUrl, uploadId);
+}
 
 function isValidId(id: string) {
   return mongoose.Types.ObjectId.isValid(id);
@@ -83,7 +114,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       }
     }
     const { ManagementRecord: LinkedManagementRecord } = await import("@/models/ManagementRecord");
-    const protectedProperty = await Property.findById((await params).id).select("category managementRegistered");
+    const protectedProperty = await Property.findById((await params).id).select("category managementRegistered localVideo");
     if (protectedProperty?.managementRegistered) {
       if (protectedProperty.category !== data.category) return NextResponse.json({ error: "Managed properties cannot change category while records exist." }, { status: 409 });
       const numbers = (data.units ?? []).map(unit => unit.number).filter(Boolean);
@@ -145,6 +176,14 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Listing not found." }, { status: 404 });
     }
 
+    // A detached or replaced video no longer belongs to this listing: remove the file
+    // from the video server instead of leaving it orphaned there.
+    const oldReference = protectedProperty?.localVideo ? completedVideoReference(protectedProperty.localVideo) : null;
+    const newReference = updated.localVideo ? completedVideoReference(updated.localVideo) : null;
+    if (oldReference && (!newReference || newReference.uploadId !== oldReference.uploadId)) {
+      await deleteDetachedVideoUnlessShared(req.url, oldReference.uploadId, (await params).id);
+    }
+
     return NextResponse.json({ data: serializeProperty(updated, true) }, { status: 200 });
   } catch (err) {
     console.error(`PUT /api/properties/${(await params).id} failed:`, err);
@@ -160,7 +199,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 // DELETE /api/properties/:id
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { response: authError } = await requireAdmin();
   if (authError) return authError;
 
@@ -172,10 +211,14 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
     const { ManagementRecord } = await import("@/models/ManagementRecord");
     if (await ManagementRecord.exists({ propertyId: (await params).id })) return NextResponse.json({ error: "This property has management records. Retain it to preserve its financial history." }, { status: 409 });
+    const existing = await Property.findById((await params).id).select("localVideo");
     const deleted = await Property.findOneAndDelete({ _id: (await params).id, managementRegistered: { $ne: true } });
     if (!deleted) {
       return NextResponse.json({ error: "Listing not found." }, { status: 404 });
     }
+
+    const reference = existing?.localVideo ? completedVideoReference(existing.localVideo) : null;
+    if (reference) await deleteDetachedVideoUnlessShared(req.url, reference.uploadId, (await params).id);
 
     return NextResponse.json({ data: { _id: (await params).id } }, { status: 200 });
   } catch (err) {
@@ -209,8 +252,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (data.description !== undefined) set.description = data.description;
     if ("tiktokUrl" in data) { if (data.tiktokUrl) set.tiktokUrl = data.tiktokUrl; else unset.tiktokUrl = ""; }
     if ("mapUrl" in data) { if (data.mapUrl) set["location.mapUrl"] = data.mapUrl; else unset["location.mapUrl"] = ""; }
+    if ("localVideo" in data) { if (data.localVideo) set.localVideo = data.localVideo; else unset.localVideo = ""; }
     const updated = await Property.findOneAndUpdate({ _id: (await params).id, listingType: doc.listingType, category: doc.category }, { $set: set, $unset: unset }, { new: true, runValidators: true });
     if (!updated) return NextResponse.json({ error: "Listing changed. Refresh and try again." }, { status: 409 });
+    // Same rule as PUT: a detached or replaced video leaves the video server
+    // only when no other listing still references it.
+    const oldReference = doc.localVideo ? completedVideoReference(doc.localVideo) : null;
+    const newReference = updated.localVideo ? completedVideoReference(updated.localVideo) : null;
+    if (oldReference && (!newReference || newReference.uploadId !== oldReference.uploadId)) {
+      await deleteDetachedVideoUnlessShared(req.url, oldReference.uploadId, (await params).id);
+    }
     return NextResponse.json({ data: serializeProperty(updated, true) });
   } catch { return NextResponse.json({ error: "Failed to update listing." }, { status: 500 }); }
 }

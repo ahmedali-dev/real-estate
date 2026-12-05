@@ -1,5 +1,6 @@
 "use client";
 import { OwnerFields,type OwnerFormState } from "@/components/forms/fields/OwnerFields";
+import { LocalVideoUpload } from "@/components/forms/fields/LocalVideoUpload";
 import { SelectDropdown } from "@/components/ui/SelectDropdown";
 import { useEffect, useRef, useState } from "react";
 import { LocationMap } from "./LocationMap";
@@ -7,15 +8,16 @@ import { isGoogleMapsUrl } from "@/lib/maps";
 import type { PropertyDTO } from "@/types/property";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 
-export type QuickEditField = "price" | "status" | "tiktokUrl" | "mapUrl" | "description" | "owner";
+export type QuickEditField = "price" | "status" | "tiktokUrl" | "mapUrl" | "description" | "owner" | "localVideo";
 
 export function PropertyQuickEdit({ property, field, onClose, onSaved }: { property: PropertyDTO; field: QuickEditField; onClose: () => void; onSaved: (property: PropertyDTO) => void }) {
   const { locale,t } = useLanguage();
   const ar = locale === "ar";
-  const labels = { owner:ar?"تعديل بيانات المالك":"Edit owner information", description: ar ? "تعديل الوصف" : "Edit description", price: ar ? "تعديل السعر" : "Edit price", status: ar ? "تعديل حالة العقار" : "Edit availability", tiktokUrl: ar ? "تعديل رابط TikTok" : "Edit TikTok link", mapUrl: ar ? "تعديل الموقع" : "Edit location" };
+  const labels = { owner:ar?"تعديل بيانات المالك":"Edit owner information", description: ar ? "تعديل الوصف" : "Edit description", price: ar ? "تعديل السعر" : "Edit price", status: ar ? "تعديل حالة العقار" : "Edit availability", tiktokUrl: ar ? "تعديل رابط TikTok" : "Edit TikTok link", mapUrl: ar ? "تعديل الموقع" : "Edit location", localVideo: ar ? "تعديل فيديو العقار" : "Edit property video" };
   const dialog = useRef<HTMLDialogElement>(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [videoBusy, setVideoBusy] = useState(false);
   const [error, setError] = useState("");
   const [owner,setOwner]=useState<OwnerFormState>({hasOwner:Boolean(property.owner),ownerName:property.owner?.name||"",ownerPhone:property.owner?.phone||"",ownerEmail:property.owner?.email||"",ownerNotes:property.owner?.notes||""});
   const [description, setDescription] = useState(property.description);
@@ -23,6 +25,7 @@ export function PropertyQuickEdit({ property, field, onClose, onSaved }: { prope
   const [status, setStatus] = useState(property.status);
   const [tiktokUrl, setTikTok] = useState(property.tiktokUrl || "");
   const [mapUrl, setMap] = useState(property.location?.mapUrl || "");
+  const [localVideo, setLocalVideo] = useState<string | null>(property.localVideo ?? null);
   useEffect(() => {
     dialog.current?.showModal();
     const overflow = document.body.style.overflow;
@@ -39,6 +42,7 @@ export function PropertyQuickEdit({ property, field, onClose, onSaved }: { prope
     if (field === "status" && status !== property.status) changes.status = status;
     if (field === "tiktokUrl" && tiktokUrl !== (property.tiktokUrl || "")) changes.tiktokUrl = tiktokUrl;
     if (field === "mapUrl" && mapUrl !== (property.location?.mapUrl || "")) changes.mapUrl = mapUrl;
+    if (field === "localVideo" && localVideo !== (property.localVideo ?? null)) changes.localVideo = localVideo;
     if (!Object.keys(changes).length) { saving.current = false; setBusy(false); onClose(); return; }
     try {
       const response = await fetch(`/api/properties/${property._id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
@@ -61,9 +65,10 @@ export function PropertyQuickEdit({ property, field, onClose, onSaved }: { prope
         {field === "mapUrl" && <label className="block text-sm">{ar ? "رابط الموقع على خرائط Google" : "Google Maps location URL"}<input autoFocus type="url" dir="ltr" value={mapUrl} onChange={e => setMap(e.target.value)} className="input-field mt-2" /></label>}
         {field === "mapUrl" && <p className="text-xs text-ink-500">{ar ? "الصق رابط الموقع من خرائط Google. ستظهر معاينة الخريطة أدناه." : "Paste the location link from Google Maps. A map preview appears below."}</p>}
         {field === "mapUrl" && mapUrl.trim() && isGoogleMapsUrl(mapUrl.trim()) && <LocationMap url={mapUrl.trim()} />}
+        {field === "localVideo" && <LocalVideoUpload value={localVideo} onChange={setLocalVideo} onBusyChange={setVideoBusy} />}
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <div className="flex gap-3"><button type="submit" disabled={busy} className="btn-primary">{busy ? (ar ? "جارٍ الحفظ…" : "Saving…") : (ar ? "حفظ التغييرات" : "Save changes")}</button><button type="button" disabled={busy} onClick={onClose} className="btn-secondary">{ar ? "إلغاء" : "Cancel"}</button></div>
+      <div className="flex gap-3"><button type="submit" disabled={busy || videoBusy} className="btn-primary">{busy ? (ar ? "جارٍ الحفظ…" : "Saving…") : (ar ? "حفظ التغييرات" : "Save changes")}</button><button type="button" disabled={busy} onClick={onClose} className="btn-secondary">{ar ? "إلغاء" : "Cancel"}</button></div>
     </form>
   </dialog>;
 }

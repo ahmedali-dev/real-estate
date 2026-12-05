@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/requireSession";
+import { sameSiteRequest } from "@/lib/same-site";
 import { VIDEO_MODES, videoSettingsSchema } from "@/lib/video-upload-config";
 import { savedVideoSettings, defaultVideoSettings, videoSettingsCollection, readableVideoKey, encryptVideoKey, resolvedVideoUploadConfig, type VideoSettings } from "@/lib/video-upload-settings";
 const headers = { "Cache-Control": "no-store, private", Vary: "Cookie" };
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers });
+function rejectForeign(req: NextRequest) {
+  console.error(`Rejected video settings ${req.method}: origin ${req.headers.get("origin") || "(none)"} sec-fetch-site ${req.headers.get("sec-fetch-site") || "(none)"} expected ${req.nextUrl.origin}`);
+  return json({ error: "Forbidden." }, 403);
+}
 export async function GET() {
   const { response } = await requireAdmin(); if (response) return response;
   try {
@@ -14,7 +19,7 @@ export async function GET() {
 }
 export async function PUT(req: NextRequest) {
   const { response } = await requireAdmin(); if (response) return response;
-  if (req.headers.get("origin") !== req.nextUrl.origin) return json({ error: "Forbidden." }, 403);
+  if (!sameSiteRequest(req)) return rejectForeign(req);
   try {
     const parsed = videoSettingsSchema.safeParse(await req.json());
     if (!parsed.success) return json({ error: parsed.error.issues.map(issue => issue.message).join(" ") }, 400);
@@ -24,7 +29,7 @@ export async function PUT(req: NextRequest) {
       const profile = input[mode]; const previous = old[mode];
       const oldHasKey = Boolean(previous.encryptedKey || (!saved && mode === "local" && process.env.VIDEO_UPLOAD_API_KEY));
       const changedHost = profile.url && previous.url && new URL(profile.url).origin !== new URL(previous.url).origin;
-      if (oldHasKey && !profile.apiKey && !profile.clearKey && (changedHost || !readableVideoKey(previous))) return json({ error: "Re-enter the API key when changing server host or repairing an unreadable saved key. Choose No API key to remove it explicitly." }, 409);
+      if (oldHasKey && !profile.apiKey && !profile.clearKey && (changedHost || !readableVideoKey(previous))) return json({ error: `${mode === "local" ? "Local" : "Online"} server: re-enter the API key when changing server host or repairing an unreadable saved key. Choose No API key to remove it explicitly.` }, 409);
       const key = profile.clearKey ? "" : profile.apiKey || (!saved && mode === "local" ? process.env.VIDEO_UPLOAD_API_KEY || "" : "");
       settings[mode] = { url: profile.url.replace(/\/$/, ""), encryptedKey: profile.clearKey ? "" : key ? encryptVideoKey(key) : previous.encryptedKey };
     }
@@ -34,7 +39,7 @@ export async function PUT(req: NextRequest) {
 }
 export async function POST(req: NextRequest) {
   const { response } = await requireAdmin(); if (response) return response;
-  if (req.headers.get("origin") !== req.nextUrl.origin) return json({ error: "Forbidden." }, 403);
+  if (!sameSiteRequest(req)) return rejectForeign(req);
   try {
     const config = await resolvedVideoUploadConfig(req.url);
     if (!config) return json({ error: "Uploads are disabled for this site or mode. Save settings and use localhost for local mode." }, 409);

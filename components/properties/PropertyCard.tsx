@@ -12,12 +12,16 @@ import { ListingTypeBadge } from "./ListingTypeBadge";
 import { StatusBadge } from "./StatusBadge";
 import { ResidencyBadge } from "./ResidencyBadge";
 import { formatLocation } from "@/lib/format";
+import { canSendViaOffice } from "@/lib/property-share";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 
 export function PropertyCard({ property }: { property: PropertyDTO }) {
   const { t, locale } = useLanguage();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickSend, setQuickSend] = useState(false);
   const { data: session } = useSession();
+  const canSendFromOffice = canSendViaOffice(session?.user.role, property.category, property.visibility);
+  function openQuick(send: boolean) { setQuickSend(send); setQuickOpen(true); }
   const image = property.images[0];
   const isUnavailable = property.status !== "available";
 
@@ -92,8 +96,8 @@ export function PropertyCard({ property }: { property: PropertyDTO }) {
       <PriceDisplay price={property.price} listingType={property.listingType} rentalPeriod={property.rentalPeriod} />
 
     </div>
-    <div className="estate-card-actions"><Link href={`/properties/${property._id}`} className="btn-primary">{locale === "ar" ? "عرض التفاصيل" : "View details"}</Link><button type="button" onClick={() => setQuickOpen(true)} className="btn-secondary" aria-label={`${t("property.quickView")}: ${property.title}`}><Icon name="search" className="h-4 w-4" /><span>{t("property.quickView")}</span></button></div>
-    {quickOpen && <PropertyQuickView property={property} onClose={() => setQuickOpen(false)} />}
+    <div className="estate-card-actions"><Link href={`/properties/${property._id}`} className="btn-primary" title={locale === "ar" ? "عرض التفاصيل" : "View details"} aria-label={`${locale === "ar" ? "عرض التفاصيل" : "View details"}: ${property.title}`}><Icon name="eye" className="h-4 w-4" /></Link><button type="button" onClick={() => openQuick(false)} className="btn-secondary" title={t("property.quickView")} aria-label={`${t("property.quickView")}: ${property.title}`}><Icon name="search" className="h-4 w-4" /></button>{canSendFromOffice && <button type="button" onClick={() => openQuick(true)} className="btn-whatsapp" title={t("property.sendViaOffice")} aria-label={`${t("property.sendViaOffice")}: ${property.title}`}><Icon name="whatsapp" className="h-4 w-4" /></button>}</div>
+    {quickOpen && <PropertyQuickView property={property} initialSendOpen={quickSend} onClose={() => setQuickOpen(false)} />}
     </article>
   );
 }

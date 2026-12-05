@@ -1,6 +1,6 @@
 "use client";
 
-import { propertyLocationUrl, propertyShareMessage } from "@/lib/property-share";
+import { propertyLocationUrl, propertyShareMessage, canSendViaOffice } from "@/lib/property-share";
 import { publicSiteOrigin } from "@/lib/site-url";
 import { useEffect, useState, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -96,7 +96,15 @@ export default function PropertyDetailsClient({ publicOrigin, initialProperty }:
   }
 
   const images = property.images.length > 0 ? property.images : [];
-  const shareOrigin = publicOrigin || (typeof window !== "undefined" ? publicSiteOrigin(window.location.origin) : null);
+  // The share link must render identically on the server and on first
+  // client render: the server only knows the configured public origin,
+  // while the browser also knows its own address (e.g. the LAN IP). Falling
+  // back to window.location.origin during render made the server emit a
+  // disabled button and the client a link — a hydration mismatch on every
+  // property page opened via the LAN address. Resolve the fallback after
+  // mount instead, so the first render matches on both sides.
+  const [shareOrigin, setShareOrigin] = useState<string | null>(publicOrigin);
+  useEffect(() => { setShareOrigin(publicOrigin || publicSiteOrigin(window.location.origin)); }, [publicOrigin]);
   const propertyUrl = shareOrigin ? `${shareOrigin}/properties/${property._id}` : "";
   const locationUrl = propertyLocationUrl(property);
   const shareMessage = propertyShareMessage(property.title, propertyUrl, locationUrl, t("form.locationSection"));
@@ -111,9 +119,8 @@ export default function PropertyDetailsClient({ publicOrigin, initialProperty }:
       details.residencyType != null);
   const units = property.units ?? [];
   const canQuickEdit = Boolean(session?.user && ["admin", "real_estate_officer", "project_manager"].includes(session.user.role) && (session.user.role !== "project_manager" || property.category === "build"));
-  const editLabel = (field: QuickEditField) => ({ owner:locale==="ar"?"تعديل بيانات المالك":"Edit owner information",description: locale === "ar" ? "تعديل الوصف" : "Edit description", price: locale === "ar" ? "تعديل السعر" : "Edit price", status: locale === "ar" ? "تعديل الحالة" : "Edit availability", tiktokUrl: locale === "ar" ? "تعديل رابط TikTok" : "Edit TikTok link", mapUrl: locale === "ar" ? "تعديل الموقع" : "Edit location" })[field];
-  const canSendFromOffice = Boolean(session?.user && ["admin", "real_estate_officer", "project_manager"].includes(session.user.role) &&
-    (session.user.role !== "project_manager" || property.category === "build") && property.visibility === "public");
+  const editLabel = (field: QuickEditField) => ({ owner:locale==="ar"?"تعديل بيانات المالك":"Edit owner information",description: locale === "ar" ? "تعديل الوصف" : "Edit description", price: locale === "ar" ? "تعديل السعر" : "Edit price", status: locale === "ar" ? "تعديل الحالة" : "Edit availability", tiktokUrl: locale === "ar" ? "تعديل رابط TikTok" : "Edit TikTok link", mapUrl: locale === "ar" ? "تعديل الموقع" : "Edit location", localVideo: locale === "ar" ? "تعديل فيديو العقار" : "Edit property video" })[field];
+  const canSendFromOffice = canSendViaOffice(session?.user.role, property.category, property.visibility);
 
   function yesNo(value?: boolean) {
     return value ? t("property.hasKitchenYes") : t("property.hasKitchenNo");

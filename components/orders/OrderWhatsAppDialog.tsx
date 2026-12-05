@@ -2,7 +2,7 @@
 import { SelectDropdown } from "@/components/ui/SelectDropdown";
 import { useEffect, useRef, useState } from "react";
 import type { OrderDTO } from "@/types/order";
-import type { WhatsAppGroup } from "@/lib/openwa-groups";
+import type { WhatsAppGroup } from "@/lib/video-delivery";
 import { orderWhatsAppMessage } from "@/lib/order-message";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 
@@ -39,7 +39,7 @@ export function OrderWhatsAppDialog({ order, onClose }: { order: OrderDTO; onClo
       const result = await response.json();
       if (response.ok && result.success === true) { setNotice('sendAccepted'); setLocked(true); }
       else {
-        const allowed = ['openwaSetup', 'openwaAuth', 'openwaNotReady', 'openwaLicense', 'invalidRecipient'];
+        const allowed = ['videoServerSetup', 'invalidRecipient'];
         setNotice(allowed.includes(result.code) ? result.code : 'sendFailed');
         if (!allowed.includes(result.code)) setLocked(true);
       }

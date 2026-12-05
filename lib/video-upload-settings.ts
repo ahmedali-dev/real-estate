@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb/connect";
-import { encryptWhatsAppKey, decryptWhatsAppKey } from "@/lib/whatsapp-settings";
+import { encryptWhatsAppKey, decryptWhatsAppKey } from "@/lib/integration-crypto";
 import { localVideoEnabled, videoConfig } from "@/lib/local-video";
 import { videoServerUrl, type VideoMode } from "@/lib/video-upload-config";
 

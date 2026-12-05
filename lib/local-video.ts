@@ -28,9 +28,18 @@ export function readVideo(token: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
 }
 export function videoBackend(config = videoConfig()) { return createHash("sha256").update(config.url).update(config.key).digest("hex"); }
+/**
+ * True when the token is a signed completion receipt the app can actually use.
+ * This is exactly `completedVideoReference(token) !== null`: the form schema
+ * must accept the same receipts the download/send/delete paths consume.
+ * The old storedAs-only shape (no upload id / backend) used to pass here
+ * even though nothing could play, send or delete it — it only deferred the
+ * failure to view/send time — so it is no longer accepted. The library
+ * picker issues upload-id receipts, which is why this check has to match
+ * `completedVideoReference` and not the legacy storedAs shape.
+ */
 export function validVideoReceipt(token: string) {
-  try { const value = readVideo(token); return value.kind === "complete" && typeof value.storedAs === "string" && typeof value.filename === "string" && typeof value.size === "number"; }
-  catch { return false; }
+  return completedVideoReference(token) !== null;
 }
 export function completedVideoReference(token: string) {
   try {
@@ -38,4 +47,13 @@ export function completedVideoReference(token: string) {
     if (value.kind !== "complete" || typeof value.uploadId !== "string" || !/^[a-f0-9]{32}$/.test(value.uploadId) || typeof value.backend !== "string" || !/^[a-f0-9]{64}$/.test(value.backend) || typeof value.filename !== "string" || !/^[^\\/\u0000-\u001f]{1,255}$/.test(value.filename) || !Number.isSafeInteger(value.size) || Number(value.size) <= 0) return null;
     return { uploadId: value.uploadId, backend: value.backend, filename: value.filename, size: Number(value.size) };
   } catch { return null; }
+}
+
+/** True when any of the given signed video references points at this upload id. Compares parsed ids, not token strings. */
+export function referencesUploadId(uploadId: string, tokens: Iterable<string | null | undefined>): boolean {
+  for (const token of tokens) {
+    if (typeof token !== "string") continue;
+    if (completedVideoReference(token)?.uploadId === uploadId) return true;
+  }
+  return false;
 }

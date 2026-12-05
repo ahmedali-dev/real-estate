@@ -7,5 +7,5 @@ export default defineConfig([
   ...nextTypescript,
   // Keep the existing non-compiler React patterns during the framework migration.
   { rules: { "react-hooks/set-state-in-effect": "off", "react-hooks/refs": "off" } },
-  globalIgnores([".next-backup-*/**", ".next/**", "node_modules/**", "services/openwa/**", "public/**"]),
+  globalIgnores([".next-backup-*/**", ".next/**", "node_modules/**", "public/**"]),
 ]);

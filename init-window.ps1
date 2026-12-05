@@ -2,7 +2,6 @@
 # Compatibility alias. The main setup script is init-windows.ps1.
 [CmdletBinding()]
 param(
-    [ValidateSet('Web','WhatsApp','Both')][string]$Component,
     [ValidateRange(0,65534)][int]$WebPort = 0,
     [switch]$Start
 )

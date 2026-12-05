@@ -1,8 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import mongoose from "mongoose";
-import { connectToDatabase } from "@/lib/mongodb/connect";
-import { openwaConfig } from "@/lib/openwa";
 
+/** AES-256-GCM helpers for encrypted integration credentials (e.g. the video server API key). */
 function secret() {
   if (!process.env.NEXTAUTH_SECRET) throw new Error("NEXTAUTH_SECRET is required to store integration credentials.");
   return createHash("sha256").update(process.env.NEXTAUTH_SECRET).digest();
@@ -13,7 +11,7 @@ export function encryptWhatsAppKey(value: string) {
   return [iv, cipher.getAuthTag(), data].map(part => part.toString("base64")).join(".");
 }
 export class WhatsAppCredentialsError extends Error {
-  constructor(){super("Saved WhatsApp credentials cannot be decrypted. Re-enter the service API key in WhatsApp settings.");this.name="WhatsAppCredentialsError";}
+  constructor(){super("Saved integration credentials cannot be decrypted. Re-enter the video server API key in the video upload settings.");this.name="WhatsAppCredentialsError";}
 }
 export function decryptWhatsAppKey(value:unknown){
   try{
@@ -26,16 +24,3 @@ export function decryptWhatsAppKey(value:unknown){
   }catch{throw new WhatsAppCredentialsError();}
 }
 export function whatsAppKeyReadable(value:unknown){try{return Boolean(decryptWhatsAppKey(value));}catch{return false;}}
-export interface StoredWhatsAppSettings {url:string;encryptedKey:string;siteUrl:string;replyLocale:"ar"|"en"}
-export function storedWhatsAppState(saved:StoredWhatsAppSettings|null,fallback:ReturnType<typeof openwaConfig>=openwaConfig()){
-  if(!saved)return {config:fallback,credentialIssue:false};
-  try{return {config:{url:saved.url,key:decryptWhatsAppKey(saved.encryptedKey),siteUrl:saved.siteUrl,replyLocale:saved.replyLocale},credentialIssue:false};}
-  catch{return {config:null,credentialIssue:true};}
-}
-export async function whatsappSettingsCollection() {
-  await connectToDatabase();
-  return mongoose.connection.collection<{ _id: string; url: string; encryptedKey: string; siteUrl: string; replyLocale: "ar" | "en"; updatedAt: Date }>("integration_settings");
-}
-export async function savedWhatsAppSettings() { return (await whatsappSettingsCollection()).findOne({ _id: "whatsapp" }); }
-export async function whatsAppConfigurationState(){return storedWhatsAppState(await savedWhatsAppSettings());}
-export async function resolvedWhatsAppConfig(){return (await whatsAppConfigurationState()).config;}

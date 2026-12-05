@@ -1,13 +1,14 @@
-import { resolvedWhatsAppConfig } from "@/lib/whatsapp-settings";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireOrdersAccess } from "@/lib/auth/requireSession";
-import { fetchWhatsAppGroups } from "@/lib/openwa-groups";
+import { resolvedVideoUploadConfig } from "@/lib/video-upload-settings";
+import { fetchVideoServerGroups } from "@/lib/video-delivery";
 export const dynamic = "force-dynamic";
-export async function GET() {
+export async function GET(req: NextRequest) {
   const { response } = await requireOrdersAccess();
   if (response) return response;
-  const config = await resolvedWhatsAppConfig();
-  if (!config) return NextResponse.json({ code: "openwaSetup" }, { status: 503 });
-  try { return NextResponse.json({ data: await fetchWhatsAppGroups(config) }, { headers: { "Cache-Control": "no-store, private" } }); }
+  let config = null;
+  try { config = await resolvedVideoUploadConfig(req.url); } catch { config = null; }
+  if (!config) return NextResponse.json({ code: "videoServerSetup" }, { status: 503 });
+  try { return NextResponse.json({ data: await fetchVideoServerGroups(config) }, { headers: { "Cache-Control": "no-store, private" } }); }
   catch { return NextResponse.json({ code: "groupsFailed" }, { status: 502 }); }
 }

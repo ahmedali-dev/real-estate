@@ -42,3 +42,30 @@ export function propertyVideoCaption(property: PropertyDTO, origin: string, loca
   return [`*${property.title}*`, `${words.property.price}: ${price}`, `${origin}/properties/${property._id}`].join("\n").slice(0, 1024);
 }
 
+/** Cut text to a budget at a word boundary when possible; a single long word is hard-cut. */
+function truncateAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, Math.max(0, max));
+  const boundary = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
+  return (boundary > 0 ? cut.slice(0, boundary) : cut).trimEnd();
+}
+
+/** Video-server caption: title, price, description, then the listing link. The description is cut to fit WhatsApp's 1024-character caption limit so the title, price and link always survive. */
+export function propertyVideoServerCaption(property: PropertyDTO, origin: string, locale: "en" | "ar") {
+  const words = translations[locale];
+  const labels: Record<string, string> = {
+    "common.sar": words.common.sar, "property.priceOnRequest": words.property.priceOnRequest,
+    "form.monthly": words.form.monthly, "form.yearly": words.form.yearly,
+  };
+  const price = formatPriceWithPeriod(property.price, property.listingType, property.rentalPeriod, key => labels[key] || key, locale);
+  const head = `*${property.title}*`;
+  const priceLine = `${words.property.price}: ${price}`;
+  const link = `${origin}/properties/${property._id}`;
+  const description = property.description.trim();
+  if (!description) return [head, priceLine, link].join("\n").slice(0, 1024);
+  // Layout: head + "\n" + priceLine + "\n\n" + description + "\n\n" + link.
+  const budget = 1024 - (head.length + priceLine.length + link.length + 5);
+  if (budget <= 0) return [head, priceLine, link].join("\n").slice(0, 1024);
+  return `${head}\n${priceLine}\n\n${truncateAtWord(description, budget)}\n\n${link}`;
+}
+

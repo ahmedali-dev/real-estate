@@ -13,7 +13,7 @@ npm run openwa:setup
 npm run openwa:start
 ```
 
-Setup generates missing `OPENWA_API_URL` and `OPENWA_API_KEY` settings in ignored `.env.local`, preserving existing values. Startup loads `.env` and `.env.local`, installs isolated dependencies on first run, and runs OpenWA 5.10.0 under Node 22.22.2. The previous 5.1 browser profile is preserved; the new profile path is used by default to avoid stale WhatsApp Web authentication state. Set `WA_USER_DATA_DIR` to reuse a different private profile.
+Setup generates missing `OPENWA_API_URL` and `OPENWA_API_KEY` settings in ignored `.env.local`, preserving existing values. Startup loads `.env` and `.env.local`, installs isolated dependencies on first run, and runs OpenWA 5.10.0 under Node 22.22.2. Before starting OpenWA, the launcher applies a version-checked compatibility patch that detects WhatsApp's optional download interstitial and clicks only a visible “Continue in browser”, “Continue to WhatsApp Web”, or “Use WhatsApp Web” action on an official WhatsApp domain. The previous 5.1 browser profile is preserved; the new profile path is used by default to avoid stale WhatsApp Web authentication state. Set `WA_USER_DATA_DIR` to reuse a different private profile.
 
 If an old service is running, stop it with Ctrl+C first. Keep the new terminal open. OpenWA prints the login QR in that terminal. Scan it using WhatsApp → Linked devices. Then open `/dashboard/whatsapp` in the website to see whether the session is ready. The dashboard does not display or proxy the QR. Existing authenticated browser profiles are preserved.
 
