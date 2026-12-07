@@ -8,10 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "seed": "tsx scripts/seed.ts",
-    "openwa:setup": "node scripts/openwa.mjs setup",
-    "openwa:start": "node scripts/openwa.mjs start",
-    "create-admin": "tsx scripts/create-admin.ts",
-    "openwa": "node scripts/openwa.mjs start"
+    "create-admin": "tsx scripts/create-admin.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

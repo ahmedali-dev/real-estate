@@ -17,6 +17,7 @@ export const translations = {
     },
     nav: {
       videoUpload: "Video upload settings",
+      whatsappQueue: "WhatsApp queue",
       brand: "41 للعقارت",
       browse: "Browse",
       dashboard: "Dashboard",
@@ -240,6 +241,7 @@ export const translations = {
       sendFailed: "The send was not confirmed. Check the office WhatsApp account before retrying; the message may already have been sent.",
       sendAccepted: "The video server confirmed the send. Check delivery in WhatsApp.",
       sendQueuedOffline: "Video queued — it will send once WhatsApp reconnects.",
+      viewQueue: "View queue",
       privateShare: "Make this listing public before sending it to a customer.",
       shareWhatsApp: "Share on WhatsApp",
       openLocation: "Open location",
@@ -419,6 +421,7 @@ export const translations = {
     },
     nav: {
       videoUpload: "إعدادات رفع الفيديو",
+      whatsappQueue: "قائمة انتظار واتساب",
       brand: "41 للعقارت",
       browse: "تصفح",
       dashboard: "لوحة التحكم",
@@ -641,6 +644,7 @@ export const translations = {
       sendFailed: "لم يتم تأكيد الإرسال. تحقق من حساب واتساب المكتب قبل المحاولة مجددًا؛ ربما أُرسلت الرسالة بالفعل.",
       sendAccepted: "أكد خادم الفيديو عملية الإرسال. تحقق من التسليم في واتساب.",
       sendQueuedOffline: "تمت إضافة الفيديو إلى قائمة الانتظار — وسيُرسل عند إعادة اتصال واتساب.",
+      viewQueue: "عرض قائمة الانتظار",
       privateShare: "اجعل العقار عامًا قبل إرساله للعميل.",
       copyOrder: "نسخ تفاصيل الطلب",
       sendGroup: "إرسال إلى مجموعة",

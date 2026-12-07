@@ -54,6 +54,7 @@ function isActive(pathname: string, href: string) {
         !pathname.startsWith("/dashboard/orders") &&
         !pathname.startsWith("/dashboard/users") &&
         !pathname.startsWith("/dashboard/video-upload") &&
+        !pathname.startsWith("/dashboard/whatsapp-queue") &&
         !pathname.startsWith("/dashboard/management"))
     );
   }
@@ -116,6 +117,7 @@ export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () 
   if (role && LISTINGS_ROLES.includes(role)) {
     adminItems.push({ href: "/dashboard", labelKey: "nav.dashboard", mark: "grid" });
     adminItems.push({ href: "/dashboard/management", labelKey: "nav.management", mark: "key" });
+    adminItems.push({ href: "/dashboard/whatsapp-queue", labelKey: "nav.whatsappQueue", mark: "whatsapp" });
   }
   if (role && ORDERS_ROLES.includes(role)) {
     adminItems.push({ href: "/dashboard/orders", labelKey: "nav.orders", mark: "clipboard" });

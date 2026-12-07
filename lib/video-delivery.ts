@@ -130,6 +130,91 @@ export async function fetchVideoServerGroups(config: { url: string; key: string 
   return parseVideoServerGroups(value);
 }
 
+export type QueueJobStatus = "queued" | "sending" | "sent" | "failed" | "unconfirmed" | "cancelled";
+export const QUEUE_JOB_STATUSES: QueueJobStatus[] = ["queued", "sending", "sent", "failed", "unconfirmed", "cancelled"];
+
+/**
+ * One job from the video server's WhatsApp queue, as its `_job_public` shape
+ * returns it. The recipient `to` is masked by the server (e.g. "…6543").
+ * The queue stores a caption but the public shape does not expose it, so
+ * there is no caption here — `filename` is the video, `note` is the server's
+ * short note for the job when it has one.
+ */
+export type QueueJobTimings = { check: number | null; convert: number | null; send: number | null };
+export type QueueJobProgress = { stage: string; fraction: number | null; done: number; total: number };
+export type QueueJob = {
+  id: number; batch_id: string | null; upload_id: string | null; filename: string; media_kind: string;
+  to: string; status: QueueJobStatus; attempts: number; error: string | null; unconfirmed: boolean;
+  sent_as: string | null; message_id: string | null; note: string | null;
+  timings: QueueJobTimings | null; created_at: string | null; finished_at: string | null;
+  position?: number; worker?: number; progress?: QueueJobProgress;
+};
+export type VideoServerQueue = {
+  counts: Record<QueueJobStatus, number>; paused: boolean; user_paused: boolean;
+  workers: number; parallel_same_number: boolean; whatsapp: string; jobs: QueueJob[];
+};
+
+function asNonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+function asNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Parse a video-server queue payload defensively: malformed jobs are skipped, never fatal. */
+export function parseVideoServerQueue(value: unknown): VideoServerQueue {
+  if (!value || typeof value !== "object") throw new Error("Invalid queue");
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.jobs) || !record.counts || typeof record.counts !== "object") throw new Error("Invalid queue");
+  const counts = record.counts as Record<string, unknown>;
+  const jobs: QueueJob[] = [];
+  for (const item of record.jobs as unknown[]) {
+    if (!item || typeof item !== "object") continue;
+    const job = item as Record<string, unknown>;
+    if (typeof job.id !== "number" || !QUEUE_JOB_STATUSES.includes(job.status as QueueJobStatus)) continue;
+    if (typeof job.to !== "string" || typeof job.filename !== "string") continue;
+    const rawTimings = job.timings && typeof job.timings === "object" ? job.timings as Record<string, unknown> : null;
+    const timings = rawTimings ? { check: asNumberOrNull(rawTimings.check), convert: asNumberOrNull(rawTimings.convert), send: asNumberOrNull(rawTimings.send) } : null;
+    const rawProgress = job.progress && typeof job.progress === "object" ? job.progress as Record<string, unknown> : null;
+    const parsed: QueueJob = {
+      id: job.id, batch_id: asNonEmptyString(job.batch_id), upload_id: asNonEmptyString(job.upload_id),
+      filename: job.filename, media_kind: typeof job.media_kind === "string" && job.media_kind ? job.media_kind : "video",
+      to: job.to, status: job.status as QueueJobStatus,
+      attempts: typeof job.attempts === "number" ? job.attempts : 0,
+      error: asNonEmptyString(job.error), unconfirmed: job.unconfirmed === true,
+      sent_as: asNonEmptyString(job.sent_as), message_id: asNonEmptyString(job.message_id), note: asNonEmptyString(job.note),
+      timings, created_at: asNonEmptyString(job.created_at), finished_at: asNonEmptyString(job.finished_at),
+    };
+    if (typeof job.position === "number") parsed.position = job.position;
+    if (typeof job.worker === "number") parsed.worker = job.worker;
+    if (rawProgress && typeof rawProgress.stage === "string") {
+      parsed.progress = { stage: rawProgress.stage, fraction: asNumberOrNull(rawProgress.fraction), done: typeof rawProgress.done === "number" ? rawProgress.done : 0, total: typeof rawProgress.total === "number" ? rawProgress.total : 0 };
+    }
+    jobs.push(parsed);
+  }
+  const parsedCounts = {} as Record<QueueJobStatus, number>;
+  for (const status of QUEUE_JOB_STATUSES) parsedCounts[status] = typeof counts[status] === "number" ? counts[status] as number : 0;
+  return {
+    counts: parsedCounts, paused: record.paused === true, user_paused: record.user_paused === true,
+    workers: typeof record.workers === "number" ? record.workers as number : 1,
+    parallel_same_number: record.parallel_same_number === true,
+    whatsapp: typeof record.whatsapp === "string" ? record.whatsapp : "unknown", jobs,
+  };
+}
+
+/** Read the video server's WhatsApp queue, newest jobs first. Throws on failure. */
+export async function fetchVideoServerQueue(config: { url: string; key: string }, query: { status?: string; limit?: number; offset?: number } = {}, fetcher = fetch): Promise<VideoServerQueue> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  const suffix = params.toString();
+  const response = await fetcher(`${config.url}/whatsapp/queue${suffix ? `?${suffix}` : ""}`, { cache: "no-store", redirect: "error", headers: videoServerRequestHeaders(config.key), signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error("Could not load queue");
+  const value: unknown = await response.json().catch(() => null);
+  return parseVideoServerQueue(value);
+}
+
 export type LibraryVideo = { uploadId: string; filename: string; size: number; durationSeconds: number | null; createdAt: string | null };
 export type VideoLibraryResult = { videos: LibraryVideo[]; source: "catalogue" | "disk" | "unavailable" };
 

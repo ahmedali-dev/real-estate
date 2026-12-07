@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { forwardedVideoHeaders, getVideoMetadata, WHATSAPP_VIDEO_MAX_BYTES, deleteVideoFromServer, sendVideoViaVideoServer, sendTextViaVideoServer, fetchVideoServerGroups, getVideoFileInfo, fetchVideoLibrary } from "../lib/video-delivery";
+import { forwardedVideoHeaders, getVideoMetadata, WHATSAPP_VIDEO_MAX_BYTES, deleteVideoFromServer, sendVideoViaVideoServer, sendTextViaVideoServer, fetchVideoServerGroups, fetchVideoServerQueue, parseVideoServerQueue, getVideoFileInfo, fetchVideoLibrary } from "../lib/video-delivery";
 
 test("video metadata checks identifier, filename, MIME type and size", async () => {
   const config = { url: "https://video.example", key: "secret" };
@@ -172,4 +172,39 @@ test("video library returns unavailable when the server cannot be reached", asyn
     if ((url as string).endsWith("/uploads?status=complete&sort=created_at&order=desc&limit=50&skip=0")) return new Response(null, { status: 503 });
     return new Response(null, { status: 500 });
   }), { videos: [], source: "unavailable" });
+});
+
+const queuePayload = {
+  counts: { queued: 1, sending: 1, sent: 1, failed: 0, unconfirmed: 0, cancelled: 0 },
+  paused: false, user_paused: false, workers: 5, parallel_same_number: false, whatsapp: "connected",
+  jobs: [
+    { id: 7, batch_id: "b1", upload_id: "a".repeat(32), filename: "tour.mp4", media_kind: "video", to: "…6543", status: "sending", attempts: 1, error: null, unconfirmed: false, sent_as: null, message_id: null, note: null, timings: null, created_at: "2026-12-07T10:00:00", finished_at: null, worker: 2, progress: { stage: "converting", fraction: 0.5, done: 10, total: 20 } },
+    { id: 6, batch_id: "b1", upload_id: "a".repeat(32), filename: "villa.mp4", media_kind: "video", to: "…0357", status: "sent", attempts: 1, error: null, unconfirmed: false, sent_as: "video", message_id: "msg-1", note: null, timings: { check: 0.1, convert: 4.9, send: 0.2 }, created_at: "2026-12-07T09:00:00", finished_at: "2026-12-07T09:01:00" },
+    { id: 5, batch_id: null, upload_id: null, filename: "bad.mp4", media_kind: "video", to: "…0000", status: "bogus", attempts: 0, error: null, unconfirmed: false, sent_as: null, message_id: null, note: null, timings: null, created_at: null, finished_at: null },
+    { id: "x", filename: "bad2.mp4", to: "…0000", status: "sent" },
+    null,
+  ],
+};
+
+test("video-server queue fetch forwards the query and parses jobs, skipping malformed ones", async () => {
+  const config = { url: "https://video.example", key: "secret" };
+  const queue = await fetchVideoServerQueue(config, { status: "sending", limit: 50, offset: 10 }, async (url, options) => {
+    assert.equal(url, `${config.url}/whatsapp/queue?status=sending&limit=50&offset=10`);
+    assert.equal(new Headers(options?.headers).get("X-API-Key"), config.key);
+    return Response.json(queuePayload);
+  });
+  assert.equal(queue.whatsapp, "connected");
+  assert.equal(queue.paused, false);
+  assert.deepEqual(queue.counts, { queued: 1, sending: 1, sent: 1, failed: 0, unconfirmed: 0, cancelled: 0 });
+  assert.equal(queue.jobs.length, 2);
+  assert.equal(queue.jobs[0].status, "sending");
+  assert.equal(queue.jobs[0].to, "…6543");
+  assert.deepEqual(queue.jobs[0].progress, { stage: "converting", fraction: 0.5, done: 10, total: 20 });
+  assert.equal(queue.jobs[0].worker, 2);
+  assert.deepEqual(queue.jobs[1].timings, { check: 0.1, convert: 4.9, send: 0.2 });
+  assert.equal(queue.jobs[1].sent_as, "video");
+  await assert.rejects(fetchVideoServerQueue(config, {}, async () => new Response(null, { status: 503 })), /Could not load queue/);
+  await assert.rejects(fetchVideoServerQueue(config, {}, async () => Response.json({ jobs: "nope" })), /Invalid queue/);
+  assert.throws(() => parseVideoServerQueue({}), /Invalid queue/);
+  assert.throws(() => parseVideoServerQueue(null), /Invalid queue/);
 });
